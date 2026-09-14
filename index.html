@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
   <title>ena保谷 面談録音テスト</title>
 
   <style>
@@ -22,7 +23,7 @@
     #status {
       margin: 30px 0;
       font-size: 20px;
-      min-height: 30px;
+      min-height: 50px;
     }
 
     button {
@@ -72,92 +73,235 @@
 
 <script>
 
+// ★★★★★★★★★★★★★★★★★★★★★★★★★★★
+// Google Apps ScriptのWebアプリURL
+// ★★★★★★★★★★★★★★★★★★★★★★★★★★★
+
+const GAS_URL =
+  "https://script.google.com/a/macros/ena.co.jp/s/AKfycbwCNn2t0u3DukGTikE8HVo8TsGdtQhtELU1aphaHghkiUfrGq2T-pLC7UGEj3pw6aLmGg/exec";
+
+
+// 録音関連
 let mediaRecorder = null;
 let audioChunks = [];
+
 let startTime = null;
 let timerInterval = null;
 
-const startButton = document.getElementById("startButton");
-const stopButton = document.getElementById("stopButton");
-const status = document.getElementById("status");
-const timer = document.getElementById("timer");
+
+// ボタン
+const startButton =
+  document.getElementById("startButton");
+
+const stopButton =
+  document.getElementById("stopButton");
+
+const status =
+  document.getElementById("status");
+
+const timer =
+  document.getElementById("timer");
 
 
+// ==================================================
 // 録音開始
-startButton.addEventListener("click", async function() {
+// ==================================================
 
-  try {
+startButton.addEventListener(
+  "click",
+  async function() {
 
-    // ★ここでブラウザにマイク使用許可を要求
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: true
-    });
+    try {
 
-    audioChunks = [];
+      const stream =
+        await navigator.mediaDevices.getUserMedia({
+          audio: true
+        });
 
-    mediaRecorder = new MediaRecorder(stream);
+      audioChunks = [];
 
-    mediaRecorder.addEventListener("dataavailable", function(event) {
-      if (event.data.size > 0) {
-        audioChunks.push(event.data);
-      }
-    });
+      mediaRecorder =
+        new MediaRecorder(stream);
 
-    mediaRecorder.start();
+      mediaRecorder.addEventListener(
+        "dataavailable",
+        function(event) {
 
-    startTime = new Date();
+          if (event.data.size > 0) {
+            audioChunks.push(event.data);
+          }
 
-    startButton.style.display = "none";
-    stopButton.style.display = "inline-block";
+        }
+      );
 
-    status.textContent = "🔴 録音中です";
 
-    timerInterval = setInterval(updateTimer, 1000);
+      // 録音終了時の処理
+      mediaRecorder.addEventListener(
+        "stop",
+        function() {
 
-  } catch (error) {
+          uploadAudio();
 
-    console.error(error);
+        }
+      );
+
+
+      mediaRecorder.start();
+
+      startTime = new Date();
+
+      startButton.style.display = "none";
+      stopButton.style.display = "inline-block";
+
+      status.textContent =
+        "🔴 録音中です";
+
+      timerInterval =
+        setInterval(updateTimer, 1000);
+
+    }
+
+    catch (error) {
+
+      console.error(error);
+
+      status.textContent =
+        "❌ マイクを使用できませんでした。";
+
+      alert(
+        "マイクを使用できませんでした。\n\n" +
+        "ブラウザのマイク許可を確認してください。"
+      );
+
+    }
+
+  }
+);
+
+
+// ==================================================
+// 録音終了
+// ==================================================
+
+stopButton.addEventListener(
+  "click",
+  function() {
+
+    if (!mediaRecorder) {
+      return;
+    }
+
+    mediaRecorder.stop();
+
+    mediaRecorder.stream
+      .getTracks()
+      .forEach(function(track) {
+        track.stop();
+      });
+
+    clearInterval(timerInterval);
+
+    stopButton.style.display = "none";
+    startButton.style.display = "inline-block";
 
     status.textContent =
-      "❌ マイクを使用できませんでした。";
+      "⏳ 録音をGoogle Driveへ保存しています……";
 
-    alert(
-      "マイクを使用できませんでした。\n\n" +
-      "ブラウザのマイク許可を確認してください。"
+  }
+);
+
+
+// ==================================================
+// Google Driveへ送信
+// ==================================================
+
+function uploadAudio() {
+
+  const audioBlob =
+    new Blob(
+      audioChunks,
+      { type: "audio/webm" }
     );
-  }
-
-});
 
 
-// 録音終了
-stopButton.addEventListener("click", function() {
-
-  if (!mediaRecorder) {
-    return;
-  }
-
-  mediaRecorder.stop();
-
-  mediaRecorder.stream.getTracks().forEach(function(track) {
-    track.stop();
-  });
-
-  clearInterval(timerInterval);
-
-  stopButton.style.display = "none";
-  startButton.style.display = "inline-block";
-
-  status.textContent =
-    "✅ 録音を終了しました。";
-
-});
+  const reader =
+    new FileReader();
 
 
+  reader.onloadend =
+    function() {
+
+      // Base64部分だけ取り出す
+      const base64 =
+        reader.result.split(",")[1];
+
+
+      const fileName =
+        "録音テスト_" +
+        formatDate(new Date()) +
+        ".webm";
+
+
+      const data = {
+
+        audio: base64,
+
+        fileName: fileName,
+
+        mimeType: "audio/webm",
+
+        schoolYear: "2026年度"
+
+      };
+
+
+      // GASへ送信
+      fetch(
+        GAS_URL,
+        {
+          method: "POST",
+
+          mode: "no-cors",
+
+          headers: {
+            "Content-Type": "text/plain;charset=utf-8"
+          },
+
+          body: JSON.stringify(data)
+
+        }
+      )
+      .then(function() {
+
+        status.textContent =
+          "✅ Google Driveへの保存処理を実行しました。";
+
+      })
+      .catch(function(error) {
+
+        console.error(error);
+
+        status.textContent =
+          "❌ Google Driveへの送信に失敗しました。";
+
+      });
+
+    };
+
+
+  reader.readAsDataURL(audioBlob);
+
+}
+
+
+// ==================================================
 // タイマー
+// ==================================================
+
 function updateTimer() {
 
-  const elapsed = new Date() - startTime;
+  const elapsed =
+    new Date() - startTime;
 
   const totalSeconds =
     Math.floor(elapsed / 1000);
@@ -166,15 +310,63 @@ function updateTimer() {
     Math.floor(totalSeconds / 3600);
 
   const minutes =
-    Math.floor((totalSeconds % 3600) / 60);
+    Math.floor(
+      (totalSeconds % 3600) / 60
+    );
 
   const seconds =
     totalSeconds % 60;
 
+
   timer.textContent =
-    String(hours).padStart(2, "0") + ":" +
-    String(minutes).padStart(2, "0") + ":" +
+    String(hours).padStart(2, "0") +
+    ":" +
+    String(minutes).padStart(2, "0") +
+    ":" +
     String(seconds).padStart(2, "0");
+
+}
+
+
+// ==================================================
+// ファイル名用日時
+// ==================================================
+
+function formatDate(date) {
+
+  const y =
+    date.getFullYear();
+
+  const m =
+    String(date.getMonth() + 1)
+      .padStart(2, "0");
+
+  const d =
+    String(date.getDate())
+      .padStart(2, "0");
+
+  const h =
+    String(date.getHours())
+      .padStart(2, "0");
+
+  const min =
+    String(date.getMinutes())
+      .padStart(2, "0");
+
+  const s =
+    String(date.getSeconds())
+      .padStart(2, "0");
+
+
+  return (
+    y + "-" +
+    m + "-" +
+    d + "_" +
+    h + "-" +
+    min + "-" +
+    s
+  );
+
 }
 
 </script>
