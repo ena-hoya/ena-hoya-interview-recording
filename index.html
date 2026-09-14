@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ena保谷 面談録音テスト</title>
+
+  <style>
+    body {
+      font-family: sans-serif;
+      text-align: center;
+      padding: 40px 20px;
+      max-width: 600px;
+      margin: auto;
+    }
+
+    h1 {
+      font-size: 28px;
+      margin-bottom: 30px;
+    }
+
+    #status {
+      margin: 30px 0;
+      font-size: 20px;
+      min-height: 30px;
+    }
+
+    button {
+      font-size: 20px;
+      padding: 15px 30px;
+      margin: 10px;
+      border: none;
+      border-radius: 10px;
+      cursor: pointer;
+    }
+
+    #startButton {
+      background: #4caf50;
+      color: white;
+    }
+
+    #stopButton {
+      background: #d32f2f;
+      color: white;
+      display: none;
+    }
+
+    #timer {
+      font-size: 40px;
+      margin: 30px 0;
+    }
+  </style>
+</head>
+
+<body>
+
+  <h1>🎙 ena保谷 面談録音テスト</h1>
+
+  <div id="timer">00:00:00</div>
+
+  <button id="startButton">
+    🔴 録音開始
+  </button>
+
+  <button id="stopButton">
+    ⏹ 録音終了
+  </button>
+
+  <div id="status">
+    「録音開始」を押してください。
+  </div>
+
+<script>
+
+let mediaRecorder = null;
+let audioChunks = [];
+let startTime = null;
+let timerInterval = null;
+
+const startButton = document.getElementById("startButton");
+const stopButton = document.getElementById("stopButton");
+const status = document.getElementById("status");
+const timer = document.getElementById("timer");
+
+
+// 録音開始
+startButton.addEventListener("click", async function() {
+
+  try {
+
+    // ★ここでブラウザにマイク使用許可を要求
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: true
+    });
+
+    audioChunks = [];
+
+    mediaRecorder = new MediaRecorder(stream);
+
+    mediaRecorder.addEventListener("dataavailable", function(event) {
+      if (event.data.size > 0) {
+        audioChunks.push(event.data);
+      }
+    });
+
+    mediaRecorder.start();
+
+    startTime = new Date();
+
+    startButton.style.display = "none";
+    stopButton.style.display = "inline-block";
+
+    status.textContent = "🔴 録音中です";
+
+    timerInterval = setInterval(updateTimer, 1000);
+
+  } catch (error) {
+
+    console.error(error);
+
+    status.textContent =
+      "❌ マイクを使用できませんでした。";
+
+    alert(
+      "マイクを使用できませんでした。\n\n" +
+      "ブラウザのマイク許可を確認してください。"
+    );
+  }
+
+});
+
+
+// 録音終了
+stopButton.addEventListener("click", function() {
+
+  if (!mediaRecorder) {
+    return;
+  }
+
+  mediaRecorder.stop();
+
+  mediaRecorder.stream.getTracks().forEach(function(track) {
+    track.stop();
+  });
+
+  clearInterval(timerInterval);
+
+  stopButton.style.display = "none";
+  startButton.style.display = "inline-block";
+
+  status.textContent =
+    "✅ 録音を終了しました。";
+
+});
+
+
+// タイマー
+function updateTimer() {
+
+  const elapsed = new Date() - startTime;
+
+  const totalSeconds =
+    Math.floor(elapsed / 1000);
+
+  const hours =
+    Math.floor(totalSeconds / 3600);
+
+  const minutes =
+    Math.floor((totalSeconds % 3600) / 60);
+
+  const seconds =
+    totalSeconds % 60;
+
+  timer.textContent =
+    String(hours).padStart(2, "0") + ":" +
+    String(minutes).padStart(2, "0") + ":" +
+    String(seconds).padStart(2, "0");
+}
+
+</script>
+
+</body>
+</html>
