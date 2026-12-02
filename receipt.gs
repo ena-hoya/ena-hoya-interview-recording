@@ -3,7 +3,9 @@ function doPost(e) {
   if (!e || !e.parameter || !e.parameter.payload) return 録音保存_既存処理_(e);
   let requestId = '';
   let lock;
+  const startedAt = Date.now();
   try {
+    console.info('保存確認: 受信');
     const raw = e.parameter.payload;
     if (raw.length > 36000000) throw new Error('音声が大きすぎます。端末に保存して管理者へご相談ください。');
     const data = JSON.parse(raw);
@@ -11,6 +13,7 @@ function doPost(e) {
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!uuid.test(requestId)) throw new Error('送信IDが正しくありません。');
     const info = 録音IDを照合_(data.recordingId);
+    console.info('保存確認: ID照合完了 ' + (Date.now()-startedAt) + 'ms');
     const type = String(data.mimeType || '').toLowerCase().split(';')[0].trim();
     const extensions = {'audio/webm':'.webm','video/webm':'.webm','audio/mp4':'.m4a','audio/x-m4a':'.m4a','audio/ogg':'.ogg','audio/wav':'.wav','audio/x-wav':'.wav'};
     if (!extensions[type]) throw new Error('この音声形式には対応していません。');
@@ -18,6 +21,7 @@ function doPost(e) {
     const bytes = Utilities.base64Decode(data.audio);
     if (!bytes.length || bytes.length > 25 * 1024 * 1024) throw new Error('音声は25MB以内で送信してください。音声は端末に保存できます。');
     const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes).map(b => (b & 255).toString(16).padStart(2,'0')).join('');
+    console.info('保存確認: 音声検証完了 ' + (Date.now()-startedAt) + 'ms');
     const fileName = '面談録音_' + requestId + extensions[type];
     lock = LockService.getScriptLock();
     if (!lock.tryLock(30000)) throw new Error('別の保存処理が実行中です。少し待って再送してください。');
@@ -36,11 +40,13 @@ function doPost(e) {
       if (existing.getSize() !== bytes.length) throw new Error('保存サイズを確認できません。管理者にご相談ください。');
       return 録音結果を返す_({success:true,requestId:requestId,fileId:existing.getId(),fileName:existing.getName(),size:existing.getSize()});
     }
-    const result = JSON.parse(録音保存_既存処理_({postData:{contents:JSON.stringify({recordingId:info.recordingId,audio:data.audio,fileName:fileName,mimeType:data.mimeType})}}).getContent());
+    console.info('保存確認: 重複確認完了 ' + (Date.now()-startedAt) + 'ms');
+    const result = JSON.parse(録音保存_既存処理_({postData:{contents:JSON.stringify({recordingId:info.recordingId,audio:data.audio,fileName:fileName,mimeType:data.mimeType})}},info).getContent());
     if (!result.success) throw new Error('Driveへ保存できませんでした。音声を端末に保存し、管理者にご相談ください。');
     const file = DriveApp.getFileById(result.fileId);
     file.setDescription(JSON.stringify({recordingId:info.recordingId,studentNo:info.studentNo,requestId:requestId,digest:digest}));
     if (file.getSize() !== bytes.length) throw new Error('保存サイズを確認できません。管理者にご相談ください。');
+    console.info('保存確認: 保存・サイズ照合完了 ' + (Date.now()-startedAt) + 'ms');
     return 録音結果を返す_({success:true,requestId:requestId,fileId:file.getId(),fileName:file.getName(),size:file.getSize()});
   } catch(error) {
     console.error('録音保存確認: ' + error.message);
