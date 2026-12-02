@@ -10,7 +10,7 @@ function setup(){
   const files=[];let creates=0;let locked=false;
   const iterator = values=>{let i=0;return{hasNext:()=>i<values.length,next:()=>values[i++]};};
   const folders=[{getFilesByName:name=>iterator(files.filter(f=>f.getName()===name))}];
-  const context={console:{error(){}},ROOT_FOLDER_ID:'test-root',
+  const context={console:{error(){},info(){}},ROOT_FOLDER_ID:'test-root',
     録音IDを照合_:id=>{if(id!==RID)throw Error('録音用IDが不正');return{recordingId:RID,studentNo:'TEST-STUDENT'};},
     LockService:{getScriptLock:()=>({tryLock:()=>{locked=true;return true;},hasLock:()=>locked,releaseLock:()=>{locked=false;}})},
     Utilities:{base64Decode:s=>[...Buffer.from(s,'base64')],DigestAlgorithm:{SHA_256:'sha256'},computeDigest:(_,b)=>[...crypto.createHash('sha256').update(Buffer.from(b)).digest()]},
@@ -50,3 +50,5 @@ test('偽の送信元・異なるID・異なるサイズの成功通知を受理
 test('保存未確認でも音声を保持し、再送時に同じIDを使う',async()=>{const s=ui();await s.run('sendAudio()');s.run('finishTransfer({success:false})');assert.equal(s.run('pending.requestId'),REQ);assert.equal(s.run('pending.blob.size'),4);assert.equal(s.els.retryButton.hidden,false);await s.run('sendAudio()');assert.equal(s.run('activeTransfer.id'),REQ);});
 test('同意チェック前は録音を始められない',()=>{const s=ui();s.run('updateStart()');assert.equal(s.els.startButton.disabled,true);s.els.consent.checked=true;s.run('updateStart()');assert.equal(s.els.startButton.disabled,false);});
 test('途中で生徒選択が変わっても保持した音声の生徒IDは変えない',()=>{const s=ui();s.c.location.hash='#rid='+REQ;s.els.consent.checked=true;s.listeners.hashchange();assert.equal(s.run('pending.recordingId'),RID);assert.equal(s.els.startButton.disabled,true);assert.equal(s.run('selectionChanged'),true);});
+test('120秒を超えても受信を打ち切らず、225秒相当の遅延後に成功を表示する',async()=>{const s=ui();await s.run('sendAudio()');const frame=s.run('activeTransfer.frame');s.run('noteSlowTransfer()');assert.equal(frame.removed,undefined);assert.equal(s.run('pending.blob.size'),4);assert.equal(s.run('confirmed'),false);s.listeners.message({origin:'https://example-script.googleusercontent.com',data:{channel:'ena-recording-result',version:1,requestId:REQ,success:true,fileId:FID,size:4}});assert.equal(s.run('confirmed'),true);assert.equal(frame.removed,true);assert.equal(s.els.savedLink.hidden,false);});
+test('待機時間超過後の再送でも送信IDと音声を維持する',async()=>{const s=ui();await s.run('sendAudio()');const first=s.run('activeTransfer.frame');s.run('noteSlowTransfer()');await s.run('sendAudio()');assert.equal(first.removed,true);assert.equal(s.run('activeTransfer.id'),REQ);assert.equal(s.run('pending.blob.size'),4);});
