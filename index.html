@@ -52,6 +52,7 @@ startButton.addEventListener('click',async function(){
     stream = await navigator.mediaDevices.getUserMedia({audio:true});
     const recorder = new MediaRecorder(stream);
     // マイクの取得に失敗した場合、前の音声を失わないよう取得後に切り替えます。
+    clearTransfer();
     if(recordingUrl) URL.revokeObjectURL(recordingUrl);
     recordingUrl = null; pending = null; confirmed = false; audioChunks = [];
     el('recovery').hidden = true; el('savedLink').hidden = true; retryButton.hidden = true;
@@ -80,20 +81,28 @@ function prepareAudio(recorder){
 }
 function readAudio(blob){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(new Error('音声を読み込めませんでした。'));reader.readAsDataURL(blob);});}
 function trustedOrigin(origin){return origin==='https://script.google.com'||origin==='https://script.googleusercontent.com'||/^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/.test(origin);}
+function clearTransfer(){if(!activeTransfer)return;clearTimeout(activeTransfer.timeout);activeTransfer.form.remove();activeTransfer.frame.remove();activeTransfer=null;}
+function noteSlowTransfer(){
+  if(!activeTransfer)return;
+  busy=false;
+  status('保存に時間がかかっています。画面を閉じずにお待ちください。遅れて届く保存結果も引き続き確認します。音声は端末にも保存できます。');
+  retryButton.hidden=false;updateStart();
+}
 function finishTransfer(result){
-  if(!activeTransfer)return;clearTimeout(activeTransfer.timeout);activeTransfer.form.remove();activeTransfer.frame.remove();activeTransfer=null;busy=false;
+  if(!activeTransfer)return;clearTransfer();busy=false;
   if(result.success){confirmed=true;status('✅ Google Driveへの保存完了を確認しました。');el('savedLink').href='https://drive.google.com/file/d/'+encodeURIComponent(result.fileId)+'/view';el('savedLink').hidden=false;retryButton.hidden=true;}
   else {status(result.error||'保存結果を確認できませんでした。音声を端末に保存するか、もう一度保存してください。');retryButton.hidden=false;}
   updateStart();
 }
 window.addEventListener('message',event=>{
   const r=event.data;
-  if(!activeTransfer||!trustedOrigin(event.origin)||!r||r.channel!=='ena-recording-result'||r.version!==1||r.requestId!==activeTransfer.id)return;
+  if(!activeTransfer||!pending||!trustedOrigin(event.origin)||!r||r.channel!=='ena-recording-result'||r.version!==1||r.requestId!==activeTransfer.id||r.requestId!==pending.requestId)return;
   if(r.success===true){if(typeof r.fileId!=='string'||!/^[A-Za-z0-9_-]{10,200}$/.test(r.fileId)||r.size!==pending.blob.size)return;finishTransfer(r);}
   else if(r.success===false)finishTransfer({success:false,error:typeof r.error==='string'?r.error:'保存できませんでした。'});
 });
 async function sendAudio(){
   if(busy||!pending||confirmed)return;
+  clearTransfer();
   busy=true;retryButton.hidden=true;updateStart();status('⏳ Driveの保存結果を確認しています…');
   try {
     if(pending.blob.size>25*1024*1024)throw new Error('音声が25MBを超えています。「音声を端末に保存」で保管し、管理者にご相談ください。');
@@ -102,7 +111,8 @@ async function sendAudio(){
     const form=document.createElement('form');form.method='POST';form.action=GAS_URL;form.target=frame.name;form.enctype='application/x-www-form-urlencoded';form.hidden=true;
     const input=document.createElement('input');input.type='hidden';input.name='payload';input.value=JSON.stringify({requestId:pending.requestId,recordingId:pending.recordingId,audio:base64,mimeType:pending.mimeType});form.appendChild(input);
     document.body.append(frame,form);
-    activeTransfer={id:pending.requestId,form:form,frame:frame,timeout:setTimeout(()=>finishTransfer({success:false,error:'保存結果を確認できませんでした。音声を端末に保存してください。再送するときも同じ送信IDで確認します。'}),120000)};
+    // 一定時間を超えても応答用iframeを消さない。GASの保存が遅れた場合も結果を受信する。
+    activeTransfer={id:pending.requestId,form:form,frame:frame,timeout:setTimeout(noteSlowTransfer,120000)};
     form.submit();
   } catch(error){if(activeTransfer)finishTransfer({success:false,error:error.message});else{busy=false;status(error.message);retryButton.hidden=false;updateStart();}}
 }
