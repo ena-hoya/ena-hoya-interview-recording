@@ -36,8 +36,9 @@ const consent = el('consent'), timer = el('timer'), retryButton = el('retryButto
 let mediaRecorder = null, audioChunks = [], startTime = null, timerInterval = null;
 let pending = null, recordingUrl = null, busy = false, recording = false, starting = false, confirmed = false;
 let activeTransfer = null;
+let selectionChanged = false;
 function status(text) { statusElement.textContent = text; }
-function updateStart() { startButton.disabled = !validRecordingId || !consent.checked || busy || recording || starting; }
+function updateStart() { startButton.disabled = selectionChanged || !validRecordingId || !consent.checked || busy || recording || starting; }
 function newId() { const b = crypto.getRandomValues(new Uint8Array(16)); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128; const h = Array.from(b,x=>x.toString(16).padStart(2,'0')).join(''); return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20); }
 function extension(type) { type = type.toLowerCase(); return type.includes('mp4') || type.includes('m4a') ? '.m4a' : type.includes('ogg') ? '.ogg' : type.includes('wav') ? '.wav' : '.webm'; }
 consent.addEventListener('change',function(){updateStart();if(!pending&&!recording&&!starting)status(validRecordingId?(consent.checked?'「録音開始」を押してください。':'同意確認にチェックを入れてください。'):'AppSheetで生徒を選び、「面談音声」から開いてください。');});
@@ -106,6 +107,13 @@ async function sendAudio(){
   } catch(error){if(activeTransfer)finishTransfer({success:false,error:error.message});else{busy=false;status(error.message);retryButton.hidden=false;updateStart();}}
 }
 retryButton.addEventListener('click',sendAudio);
+window.addEventListener('hashchange',()=>{
+  if((new URLSearchParams(location.hash.slice(1)).get('rid')||'')===recordingId)return;
+  if(recording||starting||busy||pending){
+    selectionChanged=true;updateStart();
+    status('生徒の選択が変わりました。現在の録音は変更前の生徒の音声として保持しています。保存・端末保管後に、AppSheetから画面を開き直してください。');
+  }else location.reload();
+});
 window.addEventListener('beforeunload',event=>{if(recording||starting||busy||(pending&&!confirmed)){event.preventDefault();event.returnValue='';}});
 </script>
 </body>
