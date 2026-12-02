@@ -1,0 +1,51 @@
+const fs = require('node:fs');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const {test} = require('node:test');
+const RID = '12345678-1234-4234-8234-123456789abc';
+const REQ = '87654321-4321-4321-8321-cba987654321';
+const FID = 'test-file-identifier-12345';
+function setup(){
+  const files=[];let creates=0;let locked=false;
+  const iterator = values=>{let i=0;return{hasNext:()=>i<values.length,next:()=>values[i++]};};
+  const folders=[{getFilesByName:name=>iterator(files.filter(f=>f.getName()===name))}];
+  const context={console:{error(){}},ROOT_FOLDER_ID:'test-root',
+    録音IDを照合_:id=>{if(id!==RID)throw Error('録音用IDが不正');return{recordingId:RID,studentNo:'TEST-STUDENT'};},
+    LockService:{getScriptLock:()=>({tryLock:()=>{locked=true;return true;},hasLock:()=>locked,releaseLock:()=>{locked=false;}})},
+    Utilities:{base64Decode:s=>[...Buffer.from(s,'base64')],DigestAlgorithm:{SHA_256:'sha256'},computeDigest:(_,b)=>[...crypto.createHash('sha256').update(Buffer.from(b)).digest()]},
+    DriveApp:{getFolderById:()=>({getFolders:()=>iterator(folders)}),getFileById:id=>files.find(f=>f.getId()===id)},
+    HtmlService:{XFrameOptionsMode:{ALLOWALL:1},createHtmlOutput:html=>({html,setXFrameOptionsMode(){return this;}})},
+    録音保存_既存処理_:e=>{
+      if(!e?.postData)return{legacy:true};
+      const p=JSON.parse(e.postData.contents);creates++;
+      let description=JSON.stringify({recordingId:RID,studentNo:'TEST-STUDENT'});
+      files.push({getId:()=>FID,getName:()=>p.fileName,getSize:()=>Buffer.from(p.audio,'base64').length,getDescription:()=>description,setDescription:s=>{description=s;}});
+      return{getContent:()=>JSON.stringify({success:true,fileId:FID})};
+    }
+  };
+  vm.createContext(context);vm.runInContext(fs.readFileSync(__dirname+'/receipt.gs','utf8'),context);
+  const post=patch=>context.doPost({parameter:{payload:JSON.stringify({requestId:REQ,recordingId:RID,mimeType:'audio/wav',audio:Buffer.from('RIFF-test').toString('base64'),...patch})}});
+  const result=output=>JSON.parse(output.html.match(/window.top.postMessage\((.*),"https:\/\/ena-hoya.github.io"\);/)[1]);
+  return{context,post,result,creates:()=>creates,files,locked:()=>locked};
+}
+test('保存完了時にファイルID・サイズ・紐付けを応答する',()=>{const s=setup();const r=s.result(s.post());assert.equal(r.success,true);assert.equal(r.fileId,FID);assert.equal(r.size,9);assert.equal(s.creates(),1);assert.equal(JSON.parse(s.files[0].getDescription()).requestId,REQ);assert.equal(s.locked(),false);});
+test('同じ送信IDの再送は二重保存しない',()=>{const s=setup();s.post();assert.equal(s.result(s.post()).success,true);assert.equal(s.creates(),1);});
+test('同じ送信IDで内容が違う場合は拒否する',()=>{const s=setup();s.post();assert.equal(s.result(s.post({audio:Buffer.from('different').toString('base64')})).success,false);assert.equal(s.creates(),1);});
+test('無効な生徒ID・送信ID・MIME・Base64ではファイルを作らない',()=>{for(const patch of [{recordingId:'invalid'},{requestId:'invalid'},{mimeType:'text/html'},{audio:'invalid!'}]){const s=setup();assert.equal(s.result(s.post(patch)).success,false);assert.equal(s.creates(),0);}});
+test('既存JSON送信の経路を維持する',()=>{const s=setup();assert.equal(s.context.doPost({}).legacy,true);});
+test('応答のスクリプト注入を防ぎ宛先を固定する',()=>{const s=setup();const r=s.context.録音結果を返す_({success:false,error:'</script><script>alert(1)</script>'});assert.equal((r.html.match(/<script>/g)||[]).length,1);assert.match(r.html,/https:\/\/ena-hoya.github.io/);assert.equal(s.result(r).error,'</script><script>alert(1)</script>');});
+
+function ui(){
+  class Element{constructor(){this.listeners={};this.disabled=false;this.hidden=false;this.checked=false;this.textContent='';}addEventListener(n,fn){this.listeners[n]=fn;}appendChild(e){return e;}remove(){this.removed=true;}submit(){this.submitted=true;}}
+  const els={};const listeners={};let confirmCount=0;
+  const c={console,URLSearchParams,Uint8Array,Blob,crypto:crypto.webcrypto,location:{hash:'#rid='+RID},navigator:{},URL:{createObjectURL:()=> 'blob:test',revokeObjectURL(){}},setTimeout:()=>1,clearTimeout(){},setInterval:()=>1,clearInterval(){},FileReader:class{readAsDataURL(){this.result='data:audio/wav;base64,VEVTVA==';this.onload();}},document:{getElementById:id=>els[id]??=(new Element()),createElement:()=>new Element(),body:{append(){}}}};
+  c.window={addEventListener:(n,fn)=>listeners[n]=fn,confirm:()=>{confirmCount++;return true;}};
+  vm.createContext(c);vm.runInContext(fs.readFileSync(__dirname+'/index.html','utf8').match(/<script>([\s\S]*)<\/script>/)[1],c);
+  const run=code=>vm.runInContext(code,c);
+  run('pending={requestId:"'+REQ+'",blob:new Blob(["TEST"]),recordingId:recordingId,mimeType:"audio/wav"};');
+  return{els,listeners,run,c};
+}
+test('偽の送信元・異なるID・異なるサイズの成功通知を受理しない',async()=>{const s=ui();await s.run('sendAudio()');const r={channel:'ena-recording-result',version:1,requestId:REQ,success:true,fileId:FID,size:4};for(const e of [{origin:'https://evil.example',data:r},{origin:'https://script.googleusercontent.com',data:{...r,requestId:RID}},{origin:'https://script.googleusercontent.com',data:{...r,size:5}}]){s.listeners.message(e);assert.equal(s.run('confirmed'),false);}s.listeners.message({origin:'https://example-script.googleusercontent.com',data:r});assert.equal(s.run('confirmed'),true);assert.equal(s.els.savedLink.hidden,false);});
+test('保存未確認でも音声を保持し、再送時に同じIDを使う',async()=>{const s=ui();await s.run('sendAudio()');s.run('finishTransfer({success:false})');assert.equal(s.run('pending.requestId'),REQ);assert.equal(s.run('pending.blob.size'),4);assert.equal(s.els.retryButton.hidden,false);await s.run('sendAudio()');assert.equal(s.run('activeTransfer.id'),REQ);});
+test('同意チェック前は録音を始められない',()=>{const s=ui();s.run('updateStart()');assert.equal(s.els.startButton.disabled,true);s.els.consent.checked=true;s.run('updateStart()');assert.equal(s.els.startButton.disabled,false);});
