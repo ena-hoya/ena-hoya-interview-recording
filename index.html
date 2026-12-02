@@ -1,329 +1,112 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-
-  <title>ena保谷 面談録音テスト</title>
-
-  <style>
-    body {
-      font-family: sans-serif;
-      text-align: center;
-      padding: 40px 20px;
-      max-width: 600px;
-      margin: auto;
-    }
-
-    h1 {
-      font-size: 28px;
-      margin-bottom: 30px;
-    }
-
-    #status {
-      margin: 30px 0;
-      font-size: 20px;
-      min-height: 50px;
-    }
-
-    button {
-      font-size: 20px;
-      padding: 15px 30px;
-      margin: 10px;
-      border: none;
-      border-radius: 10px;
-      cursor: pointer;
-    }
-
-    button:disabled {
-      opacity: 0.5;
-      cursor: default;
-    }
-
-    #startButton {
-      background: #4caf50;
-      color: white;
-    }
-
-    #stopButton {
-      background: #d32f2f;
-      color: white;
-      display: none;
-    }
-
-    #timer {
-      font-size: 40px;
-      margin: 30px 0;
-    }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="referrer" content="no-referrer">
+<title>ena保谷 面談録音テスト</title>
+<style>
+body{font-family:sans-serif;text-align:center;padding:32px 16px;max-width:640px;margin:auto;color:#20312a;background:#fafcfb}h1{font-size:26px}#timer{font-size:40px;margin:24px 0;font-variant-numeric:tabular-nums}button,.download{font-size:18px;padding:14px 22px;margin:8px;border:0;border-radius:10px;cursor:pointer;display:inline-block}button:disabled{opacity:.5;cursor:default}#startButton{background:#278648;color:white}#stopButton{background:#c42e35;color:white}#status{margin:24px 0;font-size:18px;line-height:1.7;min-height:54px}audio{width:100%;margin:16px 0}#recovery{padding:16px;border:1px solid #cedbd3;border-radius:12px;background:white}a{color:#145a9b}.note{font-size:14px;line-height:1.7;color:#52645b}[hidden]{display:none!important}#consentLabel{display:block;line-height:1.8;text-align:left;margin:20px auto;max-width:480px}input[type=checkbox]{width:20px;height:20px;vertical-align:middle}#retryButton{background:#e2ece6}.download{background:#eef3f8}#savedLink{display:block;margin:16px}iframe{display:none}
+</style>
 </head>
-
 <body>
-
-  <h1>🎙 ena保谷 面談録音テスト</h1>
-
-  <div id="timer">00:00:00</div>
-
-  <button id="startButton">🔴 録音開始</button>
-  <button id="stopButton">⏹ 録音終了</button>
-
-  <div id="status">「録音開始」を押してください。</div>
-
+<h1>🎙 ena保谷 面談録音テスト</h1>
+<p class="note">事前説明と同意を得たうえでご利用ください。<br>現在は動作確認中です。個人情報を含まないテスト音声をご使用ください。</p>
+<label id="consentLabel"><input id="consent" type="checkbox"> 録音についての説明・同意を確認しました</label>
+<div id="timer" aria-label="録音時間">00:00:00</div>
+<button id="startButton" disabled>🔴 録音開始</button>
+<button id="stopButton" hidden>⏹ 録音終了</button>
+<div id="status" role="status" aria-live="polite">同意確認にチェックを入れてください。</div>
+<section id="recovery" hidden aria-label="録音した音声">
+  <audio id="playback" controls></audio>
+  <a id="downloadLink" class="download">音声を端末に保存</a>
+  <button id="retryButton" hidden>もう一度保存する</button>
+  <a id="savedLink" target="_blank" rel="noopener noreferrer" hidden>保存した音声をDriveで開く</a>
+  <p class="note">保存完了を確認するまで、この画面を閉じないでください。<br>画面を閉じると、端末に保存していない録音は失われます。</p>
+</section>
 <script>
 "use strict";
-
-// Google Apps ScriptのWebアプリURL
-const GAS_URL =
-  "https://script.google.com/a/macros/ena.co.jp/s/AKfycbwCNn2t0u3DukGTikE8HVo8TsGdtQhtELU1aphaHghkiUfrGq2T-pLC7UGEj3pw6aLmGg/exec";
-
-// AppSheetから渡された録音用ID
-const recordingId =
-  new URLSearchParams(location.hash.slice(1)).get("rid") || "";
-
-const validRecordingId =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-    .test(recordingId);
-
-// 録音関連
-let mediaRecorder = null;
-let audioChunks = [];
-let startTime = null;
-let timerInterval = null;
-
-// 画面要素
-const startButton = document.getElementById("startButton");
-const stopButton = document.getElementById("stopButton");
-const statusElement = document.getElementById("status");
-const timer = document.getElementById("timer");
-
-if (!validRecordingId) {
-  startButton.disabled = true;
-  statusElement.textContent =
-    "AppSheetで生徒を選び、「面談音声」から開いてください。";
-}
-
-// ==================================================
-// 録音開始
-// ==================================================
-
-startButton.addEventListener("click", async function() {
-  if (!validRecordingId || startButton.disabled) {
-    return;
-  }
-
-  startButton.disabled = true;
-  let stream = null;
-
+const GAS_URL = "https://script.google.com/macros/s/AKfycbwCNn2t0u3DukGTikE8HVo8TsGdtQhtELU1aphaHghkiUfrGq2T-pLC7UGEj3pw6aLmGg/exec";
+const recordingId = new URLSearchParams(location.hash.slice(1)).get('rid') || '';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const validRecordingId = UUID.test(recordingId);
+const el = id => document.getElementById(id);
+const startButton = el('startButton'), stopButton = el('stopButton'), statusElement = el('status');
+const consent = el('consent'), timer = el('timer'), retryButton = el('retryButton');
+let mediaRecorder = null, audioChunks = [], startTime = null, timerInterval = null;
+let pending = null, recordingUrl = null, busy = false, recording = false, starting = false, confirmed = false;
+let activeTransfer = null;
+function status(text) { statusElement.textContent = text; }
+function updateStart() { startButton.disabled = !validRecordingId || !consent.checked || busy || recording || starting; }
+function newId() { const b = crypto.getRandomValues(new Uint8Array(16)); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128; const h = Array.from(b,x=>x.toString(16).padStart(2,'0')).join(''); return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20); }
+function extension(type) { type = type.toLowerCase(); return type.includes('mp4') || type.includes('m4a') ? '.m4a' : type.includes('ogg') ? '.ogg' : type.includes('wav') ? '.wav' : '.webm'; }
+consent.addEventListener('change',function(){updateStart();if(!pending&&!recording&&!starting)status(validRecordingId?(consent.checked?'「録音開始」を押してください。':'同意確認にチェックを入れてください。'):'AppSheetで生徒を選び、「面談音声」から開いてください。');});
+if (!validRecordingId) status('AppSheetで生徒を選び、「面談音声」から開いてください。');
+startButton.addEventListener('click',async function(){
+  if(startButton.disabled) return;
+  if(pending && !window.confirm(confirmed?'次の録音を開始します。現在の再生・ダウンロード表示を閉じてよろしいですか？':'現在の録音の保存が未確認です。「音声を端末に保存」で保管しましたか？次の録音を開始すると現在の音声はこの画面から消えます。')) return;
+  starting = true; updateStart(); let stream = null;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: true
-    });
-
-    audioChunks = [];
-    mediaRecorder = new MediaRecorder(stream);
-
-    mediaRecorder.addEventListener("dataavailable", function(event) {
-      if (event.data.size > 0) {
-        audioChunks.push(event.data);
-      }
-    });
-
-    mediaRecorder.addEventListener("stop", function() {
-      uploadAudio();
-    });
-
-    mediaRecorder.start();
-
-    startTime = new Date();
-    timer.textContent = "00:00:00";
-
-    startButton.style.display = "none";
-    stopButton.style.display = "inline-block";
-    stopButton.disabled = false;
-
-    statusElement.textContent = "🔴 録音中です";
-    timerInterval = setInterval(updateTimer, 1000);
-
-  } catch (error) {
-    console.error(error);
-
-    if (stream) {
-      stream.getTracks().forEach(function(track) {
-        track.stop();
-      });
-    }
-
-    startButton.disabled = false;
-    statusElement.textContent =
-      "❌ 録音を開始できませんでした。";
-
-    alert(
-      "録音を開始できませんでした。\n\n" +
-      "ブラウザのマイク許可を確認してください。\n" +
-      error.message
-    );
-  }
+    if(!navigator.mediaDevices || !window.MediaRecorder) throw new Error('このブラウザは録音に対応していません。SafariまたはChromeで開いてください。');
+    stream = await navigator.mediaDevices.getUserMedia({audio:true});
+    const recorder = new MediaRecorder(stream);
+    // マイクの取得に失敗した場合、前の音声を失わないよう取得後に切り替えます。
+    if(recordingUrl) URL.revokeObjectURL(recordingUrl);
+    recordingUrl = null; pending = null; confirmed = false; audioChunks = [];
+    el('recovery').hidden = true; el('savedLink').hidden = true; retryButton.hidden = true;
+    mediaRecorder = recorder;
+    recorder.addEventListener('dataavailable',event=>{if(event.data.size)audioChunks.push(event.data);});
+    recorder.addEventListener('stop',()=>{stream.getTracks().forEach(t=>t.stop());clearInterval(timerInterval);updateTimer();recording=false;stopButton.hidden=true;startButton.hidden=false;prepareAudio(recorder);});
+    recorder.addEventListener('error',()=>{status('録音中にエラーが発生しました。録音済みの音声を保管してください。');if(recorder.state!=='inactive')recorder.stop();});
+    recorder.start(1000); recording = true; startTime = Date.now(); timer.textContent='00:00:00';
+    startButton.hidden=true; stopButton.hidden=false; stopButton.disabled=false;
+    status('🔴 録音中です'); timerInterval=setInterval(updateTimer,1000);
+  } catch(error) {if(stream)stream.getTracks().forEach(t=>t.stop());status('録音を開始できませんでした。マイクの許可とブラウザを確認してください。');}
+  finally {starting=false;updateStart();}
 });
-
-// ==================================================
-// 録音終了
-// ==================================================
-
-stopButton.addEventListener("click", function() {
-  if (!mediaRecorder || mediaRecorder.state !== "recording") {
-    return;
-  }
-
-  stopButton.disabled = true;
-  clearInterval(timerInterval);
-  updateTimer();
-
-  statusElement.textContent =
-    "⏳ 録音をGoogle Driveへ送信しています……";
-
-  mediaRecorder.stop();
-
-  mediaRecorder.stream.getTracks().forEach(function(track) {
-    track.stop();
-  });
-
-  stopButton.style.display = "none";
-  startButton.style.display = "inline-block";
-
-  // 送信処理が終わるまでは次の録音を開始しない
-  startButton.disabled = true;
+stopButton.addEventListener('click',()=>{if(!mediaRecorder||mediaRecorder.state==='inactive')return;stopButton.disabled=true;busy=true;updateStart();status('音声を準備しています…');mediaRecorder.stop();});
+function updateTimer(){if(startTime===null)return;const s=Math.floor((Date.now()-startTime)/1000);timer.textContent=[Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(v=>String(v).padStart(2,'0')).join(':');}
+function prepareAudio(recorder){
+  const type=recorder.mimeType||(audioChunks[0]&&audioChunks[0].type)||'audio/webm';
+  const blob=new Blob(audioChunks,{type:type});
+  busy=false;
+  if(!blob.size){status('音声が空でした。もう一度録音してください。');updateStart();return;}
+  const id=newId(); pending={requestId:id,blob:blob,mimeType:type,recordingId:recordingId};
+  recordingUrl=URL.createObjectURL(blob);el('playback').src=recordingUrl;
+  const download=el('downloadLink');download.href=recordingUrl;download.download='面談録音_'+new Date().toISOString().replace(/[:.]/g,'-')+'_'+id+extension(type);
+  el('recovery').hidden=false;startButton.textContent='次の録音を開始';
+  sendAudio();
+}
+function readAudio(blob){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(new Error('音声を読み込めませんでした。'));reader.readAsDataURL(blob);});}
+function trustedOrigin(origin){return origin==='https://script.google.com'||origin==='https://script.googleusercontent.com'||/^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/.test(origin);}
+function finishTransfer(result){
+  if(!activeTransfer)return;clearTimeout(activeTransfer.timeout);activeTransfer.form.remove();activeTransfer.frame.remove();activeTransfer=null;busy=false;
+  if(result.success){confirmed=true;status('✅ Google Driveへの保存完了を確認しました。');el('savedLink').href='https://drive.google.com/file/d/'+encodeURIComponent(result.fileId)+'/view';el('savedLink').hidden=false;retryButton.hidden=true;}
+  else {status(result.error||'保存結果を確認できませんでした。音声を端末に保存するか、もう一度保存してください。');retryButton.hidden=false;}
+  updateStart();
+}
+window.addEventListener('message',event=>{
+  const r=event.data;
+  if(!activeTransfer||!trustedOrigin(event.origin)||!r||r.channel!=='ena-recording-result'||r.version!==1||r.requestId!==activeTransfer.id)return;
+  if(r.success===true){if(typeof r.fileId!=='string'||!/^[A-Za-z0-9_-]{10,200}$/.test(r.fileId)||r.size!==pending.blob.size)return;finishTransfer(r);}
+  else if(r.success===false)finishTransfer({success:false,error:typeof r.error==='string'?r.error:'保存できませんでした。'});
 });
-
-// ==================================================
-// Google Driveへ送信
-// ==================================================
-
-function uploadAudio() {
-  // 実際に録音された形式を使用
-  const mimeType =
-    mediaRecorder.mimeType ||
-    (audioChunks[0] && audioChunks[0].type) ||
-    "audio/webm";
-
-  const audioBlob = new Blob(audioChunks, {
-    type: mimeType
-  });
-
-  if (audioBlob.size === 0) {
-    statusElement.textContent =
-      "❌ 音声が空でした。もう一度録音してください。";
-    startButton.disabled = false;
-    return;
-  }
-
-  const reader = new FileReader();
-
-  reader.onerror = function() {
-    statusElement.textContent =
-      "❌ 音声データを読み込めませんでした。";
-    startButton.disabled = false;
-  };
-
-  reader.onload = async function() {
-    try {
-      const base64 = String(reader.result).split(",")[1];
-
-      if (!base64) {
-        throw new Error("音声データがありません。");
-      }
-
-      const normalizedType = mimeType.toLowerCase();
-
-      let extension = ".webm";
-
-      if (normalizedType.includes("mp4")) {
-        extension = ".m4a";
-      } else if (normalizedType.includes("ogg")) {
-        extension = ".ogg";
-      } else if (normalizedType.includes("wav")) {
-        extension = ".wav";
-      }
-
-      const fileName =
-        "録音テスト_" +
-        formatDate(new Date()) +
-        extension;
-
-      const data = {
-        recordingId: recordingId,
-        audio: base64,
-        fileName: fileName,
-        mimeType: mimeType
-      };
-
-      await fetch(GAS_URL, {
-        method: "POST",
-        mode: "no-cors",
-        headers: {
-          "Content-Type": "text/plain;charset=utf-8"
-        },
-        body: JSON.stringify(data)
-      });
-
-      // no-corsでは保存結果を読み取れないため、
-      // 保存成功とは表示しない
-      statusElement.textContent =
-        "送信処理が終了しました。保存成功は未確認です。" +
-        "Google Driveで音声ファイルと説明欄を確認してください。";
-
-    } catch (error) {
-      console.error(error);
-
-      statusElement.textContent =
-        "❌ 送信処理でエラーが発生しました。" +
-        "保存の有無をGoogle Driveで確認してください。";
-
-    } finally {
-      startButton.disabled = false;
-    }
-  };
-
-  reader.readAsDataURL(audioBlob);
+async function sendAudio(){
+  if(busy||!pending||confirmed)return;
+  busy=true;retryButton.hidden=true;updateStart();status('⏳ Driveの保存結果を確認しています…');
+  try {
+    if(pending.blob.size>25*1024*1024)throw new Error('音声が25MBを超えています。「音声を端末に保存」で保管し、管理者にご相談ください。');
+    const base64=await readAudio(pending.blob);if(!base64)throw new Error('音声を読み込めませんでした。');
+    const frame=document.createElement('iframe');frame.name='ena-upload-'+pending.requestId;frame.title='音声の保存結果';
+    const form=document.createElement('form');form.method='POST';form.action=GAS_URL;form.target=frame.name;form.enctype='application/x-www-form-urlencoded';form.hidden=true;
+    const input=document.createElement('input');input.type='hidden';input.name='payload';input.value=JSON.stringify({requestId:pending.requestId,recordingId:pending.recordingId,audio:base64,mimeType:pending.mimeType});form.appendChild(input);
+    document.body.append(frame,form);
+    activeTransfer={id:pending.requestId,form:form,frame:frame,timeout:setTimeout(()=>finishTransfer({success:false,error:'保存結果を確認できませんでした。音声を端末に保存してください。再送するときも同じ送信IDで確認します。'}),120000)};
+    form.submit();
+  } catch(error){if(activeTransfer)finishTransfer({success:false,error:error.message});else{busy=false;status(error.message);retryButton.hidden=false;updateStart();}}
 }
-
-// ==================================================
-// タイマー
-// ==================================================
-
-function updateTimer() {
-  if (!startTime) {
-    return;
-  }
-
-  const totalSeconds =
-    Math.floor((new Date() - startTime) / 1000);
-
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-
-  timer.textContent =
-    String(hours).padStart(2, "0") + ":" +
-    String(minutes).padStart(2, "0") + ":" +
-    String(seconds).padStart(2, "0");
-}
-
-// ==================================================
-// ファイル名用日時
-// ==================================================
-
-function formatDate(date) {
-  const y = date.getFullYear();
-
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  const h = String(date.getHours()).padStart(2, "0");
-  const min = String(date.getMinutes()).padStart(2, "0");
-  const s = String(date.getSeconds()).padStart(2, "0");
-
-  return y + "-" + m + "-" + d + "_" + h + "-" + min + "-" + s;
-}
+retryButton.addEventListener('click',sendAudio);
+window.addEventListener('beforeunload',event=>{if(recording||starting||busy||(pending&&!confirmed)){event.preventDefault();event.returnValue='';}});
 </script>
-
 </body>
 </html>
