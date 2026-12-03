@@ -11,6 +11,7 @@ function setup(){
   const iterator = values=>{let i=0;return{hasNext:()=>i<values.length,next:()=>values[i++]};};
   const folders=[{getFilesByName:name=>iterator(files.filter(f=>f.getName()===name))}];
   const context={console:{error(){},info(){}},ROOT_FOLDER_ID:'test-root',
+    録音許可証を検証_:(permit,id)=>{if(permit!=='VALID-PERMIT'||id!==RID)throw Error('本人確認が必要');return{actorEmail:'test@ena.co.jp',permitId:REQ};},
     録音IDを照合_:id=>{if(id!==RID)throw Error('録音用IDが不正');return{recordingId:RID,studentNo:'TEST-STUDENT'};},
     LockService:{getScriptLock:()=>({tryLock:()=>{locked=true;return true;},hasLock:()=>locked,releaseLock:()=>{locked=false;}})},
     Utilities:{base64Decode:s=>[...Buffer.from(s,'base64')],DigestAlgorithm:{SHA_256:'sha256'},computeDigest:(_,b)=>[...crypto.createHash('sha256').update(Buffer.from(b)).digest()]},
@@ -25,7 +26,7 @@ function setup(){
     }
   };
   vm.createContext(context);vm.runInContext(fs.readFileSync(__dirname+'/receipt.gs','utf8'),context);
-  const post=patch=>context.doPost({parameter:{payload:JSON.stringify({requestId:REQ,recordingId:RID,mimeType:'audio/wav',audio:Buffer.from('RIFF-test').toString('base64'),...patch})}});
+  const post=patch=>context.doPost({parameter:{payload:JSON.stringify({requestId:REQ,recordingId:RID,permit:'VALID-PERMIT',mimeType:'audio/wav',audio:Buffer.from('RIFF-test').toString('base64'),...patch})}});
   const result=output=>JSON.parse(output.html.match(/window.top.postMessage\((.*),"https:\/\/ena-hoya.github.io"\);/)[1]);
   return{context,post,result,creates:()=>creates,files,locked:()=>locked};
 }
@@ -33,7 +34,8 @@ test('保存完了時にファイルID・サイズ・紐付けを応答する',(
 test('同じ送信IDの再送は二重保存しない',()=>{const s=setup();s.post();assert.equal(s.result(s.post()).success,true);assert.equal(s.creates(),1);});
 test('同じ送信IDで内容が違う場合は拒否する',()=>{const s=setup();s.post();assert.equal(s.result(s.post({audio:Buffer.from('different').toString('base64')})).success,false);assert.equal(s.creates(),1);});
 test('無効な生徒ID・送信ID・MIME・Base64ではファイルを作らない',()=>{for(const patch of [{recordingId:'invalid'},{requestId:'invalid'},{mimeType:'text/html'},{audio:'invalid!'}]){const s=setup();assert.equal(s.result(s.post(patch)).success,false);assert.equal(s.creates(),0);}});
-test('既存JSON送信の経路を維持する',()=>{const s=setup();assert.equal(s.context.doPost({}).legacy,true);});
+test('古いJSON送信やフォーム以外から認証を回避できない',()=>{for(const e of [{},{postData:{contents:JSON.stringify({audio:'VEVTVA==',recordingId:RID})}}]){const s=setup();const r=s.result(s.context.doPost(e));assert.equal(r.success,false);assert.equal(r.authRequired,true);assert.equal(s.creates(),0);}});
+test('許可証がない・改ざんされた送信は保存しない',()=>{for(const permit of [undefined,'','FORGED-PERMIT']){const s=setup();const r=s.result(s.post({permit}));assert.equal(r.success,false);assert.equal(r.authRequired,true);assert.equal(s.creates(),0);}});
 test('応答のスクリプト注入を防ぎ宛先を固定する',()=>{const s=setup();const r=s.context.録音結果を返す_({success:false,error:'</script><script>alert(1)</script>'});assert.equal((r.html.match(/<script>/g)||[]).length,1);assert.match(r.html,/https:\/\/ena-hoya.github.io/);assert.equal(s.result(r).error,'</script><script>alert(1)</script>');});
 
 function ui(){
