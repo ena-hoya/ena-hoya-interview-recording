@@ -114,7 +114,11 @@ window.addEventListener('message',event=>{
   const r=event.data;
   if(trustedOrigin(event.origin)&&authAttempt&&r&&r.channel==='ena-recording-auth'&&r.version===1&&r.state===authAttempt.state&&r.recordingId===recordingId){
     if(r.success===true&&typeof r.permit==='string'&&r.permit.length<=2048&&/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(r.permit)&&Number.isFinite(r.expiresAt)&&r.expiresAt>Date.now()+30000&&r.expiresAt<=Date.now()+2*60*60*1000+30000){
+      const authPopup=authAttempt.popup;
       permit=r.permit;permitExpiresAt=r.expiresAt;authAttempt=null;
+      // 確認結果を受信してから本人確認用のタブだけを閉じ、録音画面を保ちます。
+      try{if(authPopup&&!authPopup.closed)authPopup.close();}catch(error){}
+      try{window.focus();}catch(error){}
       authStatus.textContent='✅ 校舎アカウントの本人確認ができました。';updateStart();
       if(!pending&&!recording&&!starting)status(consent.checked?'「録音開始」を押してください。':'同意確認にチェックを入れてください。');
       else if(pending&&!confirmed&&!busy)status('本人確認ができました。「もう一度保存する」で、保持している音声を保存してください。');
