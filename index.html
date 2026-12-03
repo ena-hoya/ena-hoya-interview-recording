@@ -12,6 +12,8 @@ body{font-family:sans-serif;text-align:center;padding:32px 16px;max-width:640px;
 <body>
 <h1>🎙 ena保谷 面談録音テスト</h1>
 <p class="note">事前説明と同意を得たうえでご利用ください。<br>現在は動作確認中です。個人情報を含まないテスト音声をご使用ください。</p>
+<button id="authButton" type="button">校舎アカウントで本人確認</button>
+<p id="authStatus" class="note" role="status">録音前に本人確認をしてください。</p>
 <label id="consentLabel"><input id="consent" type="checkbox"> 録音についての説明・同意を確認しました</label>
 <div id="timer" aria-label="録音時間">00:00:00</div>
 <button id="startButton" disabled>🔴 録音開始</button>
@@ -37,14 +39,28 @@ let mediaRecorder = null, audioChunks = [], startTime = null, timerInterval = nu
 let pending = null, recordingUrl = null, busy = false, recording = false, starting = false, confirmed = false;
 let activeTransfer = null;
 let selectionChanged = false;
+let permit = '', permitExpiresAt = 0, authAttempt = null;
+const authButton = el('authButton'), authStatus = el('authStatus');
+function authorized(){return !!permit && permitExpiresAt > Date.now()+30000;}
+function requireAuth(){permit='';permitExpiresAt=0;authStatus.textContent='本人確認が必要です。録音済みの音声はこの画面に保持しています。';updateStart();}
+authButton.disabled=!validRecordingId;
+authButton.addEventListener('click',()=>{
+  if(!validRecordingId||selectionChanged)return;
+  const state=newId();
+  const popup=window.open(GAS_URL+'?action=authorize&rid='+encodeURIComponent(recordingId)+'&state='+encodeURIComponent(state),'ena-recording-auth','popup,width=560,height=680');
+  if(!popup){authStatus.textContent='ポップアップが開けませんでした。このサイトのポップアップを許可し、もう一度押してください。';return;}
+  authAttempt={state:state,popup:popup};
+  authStatus.textContent='開いたGoogleの画面で校舎アカウントを確認し、この録音画面へ戻ってください。';
+});
 function status(text) { statusElement.textContent = text; }
-function updateStart() { startButton.disabled = selectionChanged || !validRecordingId || !consent.checked || busy || recording || starting; }
+function updateStart() { startButton.disabled = selectionChanged || !validRecordingId || !authorized() || !consent.checked || busy || recording || starting; }
 function newId() { const b = crypto.getRandomValues(new Uint8Array(16)); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128; const h = Array.from(b,x=>x.toString(16).padStart(2,'0')).join(''); return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20); }
 function extension(type) { type = type.toLowerCase(); return type.includes('mp4') || type.includes('m4a') ? '.m4a' : type.includes('ogg') ? '.ogg' : type.includes('wav') ? '.wav' : '.webm'; }
 consent.addEventListener('change',function(){updateStart();if(!pending&&!recording&&!starting)status(validRecordingId?(consent.checked?'「録音開始」を押してください。':'同意確認にチェックを入れてください。'):'AppSheetで生徒を選び、「面談音声」から開いてください。');});
 if (!validRecordingId) status('AppSheetで生徒を選び、「面談音声」から開いてください。');
 startButton.addEventListener('click',async function(){
   if(startButton.disabled) return;
+  if(!authorized()){requireAuth();return;}
   if(pending && !window.confirm(confirmed?'次の録音を開始します。現在の再生・ダウンロード表示を閉じてよろしいですか？':'現在の録音の保存が未確認です。「音声を端末に保存」で保管しましたか？次の録音を開始すると現在の音声はこの画面から消えます。')) return;
   starting = true; updateStart(); let stream = null;
   try {
@@ -96,12 +112,22 @@ function finishTransfer(result){
 }
 window.addEventListener('message',event=>{
   const r=event.data;
+  if(trustedOrigin(event.origin)&&authAttempt&&r&&r.channel==='ena-recording-auth'&&r.version===1&&r.state===authAttempt.state&&r.recordingId===recordingId){
+    if(r.success===true&&typeof r.permit==='string'&&r.permit.length<=2048&&/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(r.permit)&&Number.isFinite(r.expiresAt)&&r.expiresAt>Date.now()+30000&&r.expiresAt<=Date.now()+2*60*60*1000+30000){
+      permit=r.permit;permitExpiresAt=r.expiresAt;authAttempt=null;
+      authStatus.textContent='✅ 校舎アカウントの本人確認ができました。';updateStart();
+      if(!pending&&!recording&&!starting)status(consent.checked?'「録音開始」を押してください。':'同意確認にチェックを入れてください。');
+      else if(pending&&!confirmed&&!busy)status('本人確認ができました。「もう一度保存する」で、保持している音声を保存してください。');
+    }else if(r.success===false){authAttempt=null;requireAuth();authStatus.textContent=typeof r.error==='string'?r.error:'校舎アカウントで本人確認できませんでした。';}
+    return;
+  }
   if(!activeTransfer||!pending||!trustedOrigin(event.origin)||!r||r.channel!=='ena-recording-result'||r.version!==1||r.requestId!==activeTransfer.id||r.requestId!==pending.requestId)return;
   if(r.success===true){if(typeof r.fileId!=='string'||!/^[A-Za-z0-9_-]{10,200}$/.test(r.fileId)||r.size!==pending.blob.size)return;finishTransfer(r);}
-  else if(r.success===false)finishTransfer({success:false,error:typeof r.error==='string'?r.error:'保存できませんでした。'});
+  else if(r.success===false){if(r.authRequired===true)requireAuth();finishTransfer({success:false,error:typeof r.error==='string'?r.error:'保存できませんでした。'});}
 });
 async function sendAudio(){
   if(busy||!pending||confirmed)return;
+  if(!authorized()){requireAuth();status('校舎アカウントで本人確認してから「もう一度保存する」を押してください。音声は端末にも保存できます。');retryButton.hidden=false;return;}
   clearTransfer();
   busy=true;retryButton.hidden=true;updateStart();status('⏳ Driveの保存結果を確認しています…');
   try {
@@ -109,7 +135,7 @@ async function sendAudio(){
     const base64=await readAudio(pending.blob);if(!base64)throw new Error('音声を読み込めませんでした。');
     const frame=document.createElement('iframe');frame.name='ena-upload-'+pending.requestId;frame.title='音声の保存結果';
     const form=document.createElement('form');form.method='POST';form.action=GAS_URL;form.target=frame.name;form.enctype='application/x-www-form-urlencoded';form.hidden=true;
-    const input=document.createElement('input');input.type='hidden';input.name='payload';input.value=JSON.stringify({requestId:pending.requestId,recordingId:pending.recordingId,audio:base64,mimeType:pending.mimeType});form.appendChild(input);
+    const input=document.createElement('input');input.type='hidden';input.name='payload';input.value=JSON.stringify({requestId:pending.requestId,recordingId:pending.recordingId,audio:base64,mimeType:pending.mimeType,permit:permit});form.appendChild(input);
     document.body.append(frame,form);
     // 一定時間を超えても応答用iframeを消さない。GASの保存が遅れた場合も結果を受信する。
     activeTransfer={id:pending.requestId,form:form,frame:frame,timeout:setTimeout(noteSlowTransfer,120000)};
@@ -120,7 +146,7 @@ retryButton.addEventListener('click',sendAudio);
 window.addEventListener('hashchange',()=>{
   if((new URLSearchParams(location.hash.slice(1)).get('rid')||'')===recordingId)return;
   if(recording||starting||busy||pending){
-    selectionChanged=true;updateStart();
+    selectionChanged=true;authButton.disabled=true;updateStart();
     status('生徒の選択が変わりました。現在の録音は変更前の生徒の音声として保持しています。保存・端末保管後に、AppSheetから画面を開き直してください。');
   }else location.reload();
 });
